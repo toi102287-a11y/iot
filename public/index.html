@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hệ Thống Giám Sát & Điều Khiển IoT</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; padding: 30px 15px; margin: 0; }
+    .container { max-width: 480px; width: 100%; }
+    h2 { text-align: center; color: #38bdf8; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+    .card { background: #1e293b; border-radius: 14px; padding: 20px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+    .label { font-size: 14px; color: #94a3b8; margin-bottom: 8px; }
+    .value { font-size: 32px; font-weight: bold; color: #22d3ee; }
+    .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+    .btn-off { background: #334155; color: #cbd5e1; }
+    .btn-on { background: #22c55e; color: #052e16; box-shadow: 0 0 15px rgba(34,197,94,0.4); }
+    .status { text-align: center; font-size: 13px; color: #94a3b8; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>BẢNG ĐIỀU KHIỂN IOT</h2>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">NHIỆT ĐỘ (S1)</div>
+        <div class="value"><span id="temp">--</span> °C</div>
+      </div>
+      <div class="card">
+        <div class="label">ÁNH SÁNG (S2)</div>
+        <div class="value"><span id="light">--</span> %</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">THIẾT BỊ 1 (LED 1)</div>
+        <button id="btn1" class="btn btn-off" onclick="toggleDevice(1)">ĐANG TẮT</button>
+      </div>
+      <div class="card">
+        <div class="label">THIẾT BỊ 2 (LED 2)</div>
+        <button id="btn2" class="btn btn-off" onclick="toggleDevice(2)">ĐANG TẮT</button>
+      </div>
+    </div>
+
+    <div class="status" id="connStatus">Đang kết nối tới Backend Server...</div>
+  </div>
+
+  <script>
+    // Đổi URL này thành link Render/Railway khi deploy Backend lên mạng
+    const BACKEND_URL = "http://localhost:3000";
+    const socket = io(BACKEND_URL);
+
+    let currentSw1 = 0;
+    let currentSw2 = 0;
+
+    socket.on("connect", () => {
+      document.getElementById("connStatus").innerText = "● Đã kết nối WebSocket thời gian thực";
+      document.getElementById("connStatus").style.color = "#4ade80";
+    });
+
+    socket.on("disconnect", () => {
+      document.getElementById("connStatus").innerText = "○ Mất kết nối tới Server";
+      document.getElementById("connStatus").style.color = "#f87171";
+    });
+
+    // Nhận dữ liệu mới từ Backend đẩy xuống
+    socket.on("sensor_update", (data) => {
+      document.getElementById("temp").innerText = data.temp.toFixed(1);
+      document.getElementById("light").innerText = data.light;
+
+      currentSw1 = data.sw1;
+      currentSw2 = data.sw2;
+      updateButtonUI("btn1", currentSw1);
+      updateButtonUI("btn2", currentSw2);
+    });
+
+    function updateButtonUI(btnId, state) {
+      const btn = document.getElementById(btnId);
+      if (state === 1) {
+        btn.className = "btn btn-on";
+        btn.innerText = "ĐANG BẬT";
+      } else {
+        btn.className = "btn btn-off";
+        btn.innerText = "ĐANG TẮT";
+      }
+    }
+
+    function toggleDevice(deviceNum) {
+      const newState = deviceNum === 1 ? (currentSw1 === 1 ? 0 : 1) : (currentSw2 === 1 ? 0 : 1);
+      socket.emit("toggle_switch", { device: deviceNum, state: newState });
+    }
+  </script>
+</body>
+</html>
