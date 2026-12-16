@@ -2,166 +2,128 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const mqtt = require('mqtt');
-const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  cors: { origin: '*' }
+});
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// R10: Tài khoản & Phân quyền
-const USERS = {
-  admin:  { password: '123456', role: 'admin',  name: 'Quản trị viên (Full quyền)' },
-  viewer: { password: '123456', role: 'viewer', name: 'Người giám sát (Chỉ xem)' }
-};
+// ================= CẤU HÌNH EMQX CLOUD (KHỚP VỚI ESP32) =================
+const MQTT_BROKER = process.env.MQTT_BROKER || 'mqtts://s9fa0f53.ala.asia-southeast1.emqxsl.com:8883';
+const MQTT_USER   = process.env.MQTT_USER   || 'door_admin';
+const MQTT_PASS   = process.env.MQTT_PASS   || 'Door@123456';
 
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body;
-  const user = USERS[username];
-  if (!user || user.password !== password) {
-    return res.status(401).json({ ok: false, message: 'Sai tài khoản hoặc mật khẩu!' });
-  }
-  res.json({ ok: true, username, role: user.role, name: user.name });
-});
+const TOPIC_TELEMETRY = 'smartdoor/telemetry';
+const TOPIC_CONTROL   = 'smartdoor/control';
+const TOPIC_CONFIG    = 'smartdoor/config';
 
-// R5: Database lưu trạng thái đóng/mở kèm thông số môi trường & mã thiết bị
-const db = new sqlite3.Database('./doors_env_r1_r10.db');
-db.serialize(() => {
-  db.run(`CREATE TABLE IF NOT EXISTS door_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id TEXT,
-    timestamp DATETIME DEFAULT (datetime('now', '+7 hours')),
-    door INTEGER,
-    action TEXT,
-    mode TEXT,
-    distance INTEGER,
-    temp REAL,
-    light INTEGER,
-    duration_sec REAL
-  )`);
-
-  db.run(`CREATE TABLE IF NOT EXISTS door_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    mode TEXT DEFAULT 'AUTO',
-    startHour INTEGER DEFAULT 6,
-    endHour INTEGER DEFAULT 23,
-    holdTime INTEGER DEFAULT 5,
-    speed INTEGER DEFAULT 5,
-    dist INTEGER DEFAULT 40
-  )`);
-  db.run(`INSERT OR IGNORE INTO door_config (id) VALUES (1)`);
-});
-
-// R10: MQTT TLS HiveMQ Cloud
-const mqttClient = mqtt.connect('mqtts://YOUR_CLUSTER.s1.eu.hivemq.cloud:8883', {
-  username: 'door_admin',
-  password: 'Door@123456',
-  rejectUnauthorized: false
-});
-
-let deviceOnline = false;
-let lastSeenMs = 0;
+// Lưu trạng thái mới nhất của thiết bị để gửi ngay cho Web khi vừa mở trang
 let latestState = {
-  device_id: 'DOOR_SYSTEM_01',
-  mode: 'AUTO',
-  door1: 0, door2: 0, led: 0,
-  distance: 0, temp: 0, light: 0, ssid: '',
-  config: { startHour: 6, endHour: 23, holdTime: 5, speed: 5, dist: 40 }
+  online: false,
+  lastSeen: 0,
+  door1: false,
+  door2: false,
+  led: false,
+  distance: 0,
+  temp: 0,
+  light: 0,
+  ssid: '',
+  config: {
+    startHour: 6,
+    endHour: 23,
+    holdTime: 5,
+    speed: 5,
+    dist: 40
+  }
 };
+
+// ================= KẾT NỐI MQTT TLS TỚI EMQX CLOUD =================
+const mqttClient = mqtt.connect(MQTT_BROKER, {
+  username: MQTT_USER,
+  password: MQTT_PASS,
+  rejectUnauthorized: false,
+  reconnectPeriod: 3000
+});
 
 mqttClient.on('connect', () => {
-  mqttClient.subscribe('iot_kma/doors/telemetry');
-  mqttClient.subscribe('iot_kma/doors/status');
-  mqttClient.subscribe('iot_kma/doors/event');
-  mqttClient.subscribe('iot_kma/doors/led_ack');
-  mqttClient.subscribe('iot_kma/doors/wifi_res');
+  console.log('[MQTT] Server da ket noi thanh cong toi EMQX Cloud!');
+  mqttClient.subscribe([TOPIC_TELEMETRY], (err) => {
+    if (!err) console.log(`[MQTT] Dang lang nghe topic: ${TOPIC_TELEMETRY}`);
+  });
 });
 
+mqttClient.on('error', (err) => {
+  console.error('[MQTT] Loi ket noi:', err.message);
+});
+
+// Nhận dữ liệu từ ESP32 gửi lên
 mqttClient.on('message', (topic, message) => {
-  const raw = message.toString();
-  if (topic === 'iot_kma/doors/status') {
-    deviceOnline = (raw === 'online');
-    io.emit('device_status', { online: deviceOnline });
-    return;
-  }
-
-  try {
-    const data = JSON.parse(raw);
-    if (topic === 'iot_kma/doors/telemetry') {
-      latestState = data;
-      deviceOnline = true;
-      lastSeenMs = Date.now();
+  if (topic === TOPIC_TELEMETRY) {
+    try {
+      const data = JSON.parse(message.toString());
+      latestState = {
+        ...latestState,
+        ...data,
+        online: true,
+        lastSeen: Date.now()
+      };
+      // Đẩy dữ liệu realtime xuống tất cả trình duyệt đang mở Web
       io.emit('telemetry', latestState);
-      io.emit('device_status', { online: true });
-    } else if (topic === 'iot_kma/doors/event') {
-      db.run(
-        `INSERT INTO door_logs (device_id, door, action, mode, distance, temp, light, duration_sec) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [data.device_id, data.door, data.action, data.mode, data.distance, data.temp, data.light, data.duration_sec],
-        () => io.emit('new_log')
-      );
-    } else if (topic === 'iot_kma/doors/led_ack') {
-      io.emit('led_ack', data);
-    } else if (topic === 'iot_kma/doors/wifi_res') {
-      io.emit('wifi_res', data);
+      io.emit('status', { online: true });
+    } catch (e) {
+      console.error('[JSON] Loi phan tich du lieu tu ESP32:', e.message);
     }
-  } catch (e) {}
-});
-
-setInterval(() => {
-  if (deviceOnline && Date.now() - lastSeenMs > 10000) {
-    deviceOnline = false;
-    io.emit('device_status', { online: false });
   }
-}, 5000);
+});
 
-// R6: Thống kê Min / Max / Avg theo khoảng thời gian (Thời gian mở, Nhiệt độ, Ánh sáng)
-app.get('/api/stats', (req, res) => {
-  const { from, to } = req.query;
-  let logWhere = `WHERE 1=1`;
-  const params = [];
-  if (from) { logWhere += ` AND timestamp >= ?`; params.push(from.replace('T', ' ')); }
-  if (to)   { logWhere += ` AND timestamp <= ?`; params.push(to.replace('T', ' ')); }
+// Tự động đánh dấu Offline nếu quá 6 giây không nhận được tin từ ESP32
+setInterval(() => {
+  if (latestState.online && Date.now() - latestState.lastSeen > 6000) {
+    latestState.online = false;
+    io.emit('telemetry', latestState);
+    io.emit('status', { online: false });
+  }
+}, 2000);
 
-  const summarySql = `
-    SELECT 
-      COUNT(CASE WHEN action = 'CLOSED' THEN 1 END) as totalTrips,
-      ROUND(COALESCE(MIN(CASE WHEN action = 'CLOSED' AND duration_sec > 0 THEN duration_sec END), 0), 1) as minDur,
-      ROUND(COALESCE(MAX(CASE WHEN action = 'CLOSED' THEN duration_sec END), 0), 1) as maxDur,
-      ROUND(COALESCE(AVG(CASE WHEN action = 'CLOSED' AND duration_sec > 0 THEN duration_sec END), 0), 1) as avgDur,
-      ROUND(COALESCE(MIN(temp), 0), 1) as minTemp,
-      ROUND(COALESCE(MAX(temp), 0), 1) as maxTemp,
-      ROUND(COALESCE(AVG(temp), 0), 1) as avgTemp,
-      ROUND(COALESCE(MIN(light), 0), 0) as minLight,
-      ROUND(COALESCE(MAX(light), 0), 0) as maxLight,
-      ROUND(COALESCE(AVG(light), 0), 0) as avgLight
-    FROM door_logs ${logWhere}
-  `;
+// ================= GIAO TIẾP REALTIME VỚI TRÌNH DUYỆT (SOCKET.IO) =================
+io.on('connection', (socket) => {
+  console.log('[WEB] Nguoi dung da mo dashboard:', socket.id);
+  // Gửi ngay trạng thái hiện tại để Web chuyển Online lập tức mà không cần đợi
+  socket.emit('telemetry', latestState);
+  socket.emit('status', { online: latestState.online });
 
-  db.get(summarySql, params, (err, summary) => {
-    if (err) return res.status(500).json({ error: err.message });
-    db.all(`SELECT * FROM door_logs ${logWhere} ORDER BY id DESC LIMIT 30`, params, (err2, logs) => {
-      if (err2) return res.status(500).json({ error: err2.message });
-      res.json({ summary, logs });
-    });
+  // Nhận lệnh điều khiển Cửa 1, Cửa 2, LED từ Web gửi xuống ESP32
+  socket.on('control', (payload) => {
+    console.log('[WEB -> ESP32] Control:', payload);
+    mqttClient.publish(TOPIC_CONTROL, JSON.stringify(payload));
+  });
+
+  // Nhận lệnh cài đặt cấu hình Auto từ Web gửi xuống ESP32
+  socket.on('config', (payload) => {
+    console.log('[WEB -> ESP32] Config:', payload);
+    mqttClient.publish(TOPIC_CONFIG, JSON.stringify(payload));
   });
 });
 
-io.on('connection', (socket) => {
-  socket.emit('telemetry', latestState);
-  socket.emit('device_status', { online: deviceOnline });
+// API REST dự phòng (nếu Web dùng fetch/axios thay vì Socket.IO)
+app.get('/api/status', (req, res) => res.json(latestState));
 
-  socket.on('cmd', ({ role, payload }) => {
-    if (role !== 'admin') return;
-    if (payload.startHour !== undefined) {
-      db.run(`UPDATE door_config SET startHour=?, endHour=?, holdTime=?, speed=?, dist=? WHERE id=1`,
-        [payload.startHour, payload.endHour, payload.holdTime, payload.speed, payload.dist]);
-    }
-    mqttClient.publish('iot_kma/doors/cmd', JSON.stringify(payload));
-  });
+app.post('/api/control', (req, res) => {
+  mqttClient.publish(TOPIC_CONTROL, JSON.stringify(req.body));
+  res.json({ ok: true });
+});
+
+app.post('/api/config', (req, res) => {
+  mqttClient.publish(TOPIC_CONFIG, JSON.stringify(req.body));
+  res.json({ ok: true });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Server chay tai cong ${PORT}`));
+server.listen(PORT, () => {
+  console.log(`[SERVER] Dang chay tai cong ${PORT}`);
+});
