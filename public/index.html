@@ -12,12 +12,13 @@
     .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 18px; }
     .header { background: #1e3a8a; color: white; padding: 18px 24px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
-    .btn { padding: 10px 16px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; }
+    .btn { padding: 10px 16px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; transition: 0.15s; }
+    .btn:active { transform: scale(0.97); }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-green { background: #10b981; color: white; }
     .btn-red { background: #ef4444; color: white; }
     .btn-blue { background: #2563eb; color: white; }
-    .badge { padding: 5px 12px; border-radius: 20px; font-size: 13px; font-weight: bold; }
+    .badge { padding: 6px 14px; border-radius: 20px; font-size: 13px; font-weight: bold; }
     .online { background: #dcfce7; color: #166534; }
     .offline { background: #fee2e2; color: #991b1b; }
     .form-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -34,8 +35,8 @@
 <div id="login-box" class="card">
   <h2 style="text-align:center; margin-top:0;">Đăng Nhập Hệ Thống</h2>
   <p style="font-size:13px; color:#64748b; text-align:center;">Admin: <b>admin / 123456</b> | Chỉ xem: <b>viewer / 123456</b></p>
-  <input id="u-name" placeholder="Tên đăng nhập" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
-  <input id="u-pass" type="password" placeholder="Mật khẩu" style="width:100%; padding:10px; margin-bottom:15px; box-sizing:border-box;">
+  <input id="u-name" placeholder="Tên đăng nhập" value="admin" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+  <input id="u-pass" type="password" placeholder="Mật khẩu" value="123456" style="width:100%; padding:10px; margin-bottom:15px; box-sizing:border-box;">
   <button class="btn btn-blue" style="width:100%;" onclick="doLogin()">ĐĂNG NHẬP</button>
   <p id="login-err" style="color:red; font-size:13px; text-align:center;"></p>
 </div>
@@ -49,7 +50,7 @@
     </div>
     <div style="display:flex; gap:10px; align-items:center;">
       <span id="dev-status" class="badge offline">● OFFLINE</span>
-      <span id="mode-badge" class="badge" style="background:#f59e0b; color:white;">AUTO</span>
+      <span id="mode-badge" class="badge" style="background:#10b981; color:white;">AUTO</span>
       <button class="btn" style="background:#475569; color:white;" onclick="logout()">Thoát</button>
     </div>
   </div>
@@ -58,14 +59,14 @@
   <div class="grid" style="margin-bottom:18px;">
     <div class="card" style="margin:0;">
       <small style="color:#64748b;">CỬA 1 (Nút K1)</small>
-      <div id="st-door1" style="font-size:21px; font-weight:bold; margin-top:6px;">ĐANG ĐÓNG</div>
+      <div id="st-door1" style="font-size:21px; font-weight:bold; margin-top:6px; color:#ef4444;">ĐANG ĐÓNG</div>
     </div>
     <div class="card" style="margin:0;">
       <small style="color:#64748b;">CỬA 2 (Nút K2)</small>
-      <div id="st-door2" style="font-size:21px; font-weight:bold; margin-top:6px;">ĐANG ĐÓNG</div>
+      <div id="st-door2" style="font-size:21px; font-weight:bold; margin-top:6px; color:#ef4444;">ĐANG ĐÓNG</div>
     </div>
     <div class="card" style="margin:0;">
-      <small style="color:#64748b;">KHOẢNG CÁCH (Lọc 5s)</small>
+      <small style="color:#64748b;">KHOẢNG CÁCH (Siêu âm)</small>
       <div style="font-size:21px; font-weight:bold; margin-top:6px;"><span id="st-dist">--</span> cm</div>
     </div>
     <div class="card" style="margin:0;">
@@ -83,7 +84,7 @@
   </div>
 
   <!-- ĐIỀU KHIỂN 2 CỬA, LED & CẤU HÌNH AUTO -->
-  <div class="grid" style="grid-template-columns: 1fr 1fr;">
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));">
     <div class="card">
       <h3 style="margin-top:0;">Điều khiển trực tiếp (Manual & LED)</h3>
       <div style="margin-bottom:12px;">
@@ -189,19 +190,15 @@
   let cfgInit = false;
   let chartObj = null;
 
-  async function doLogin() {
-    const username = document.getElementById('u-name').value;
-    const password = document.getElementById('u-pass').value;
-    const res = await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      document.getElementById('login-err').innerText = data.message;
-      return;
+  // Khôi phục phiên đăng nhập nếu tải lại trang (F5)
+  window.addEventListener('DOMContentLoaded', () => {
+    const saved = sessionStorage.getItem('smartdoor_user');
+    if (saved) {
+      applyUserSession(JSON.parse(saved));
     }
+  });
+
+  function applyUserSession(data) {
     currentUser = data;
     document.getElementById('login-box').style.display = 'none';
     document.getElementById('app-box').style.display = 'block';
@@ -213,7 +210,27 @@
     loadStats();
   }
 
-  function logout() { location.reload(); }
+  async function doLogin() {
+    const username = document.getElementById('u-name').value.trim();
+    const password = document.getElementById('u-pass').value.trim();
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      document.getElementById('login-err').innerText = data.message;
+      return;
+    }
+    sessionStorage.setItem('smartdoor_user', JSON.stringify(data));
+    applyUserSession(data);
+  }
+
+  function logout() {
+    sessionStorage.removeItem('smartdoor_user');
+    location.reload();
+  }
 
   function sendCmd(payload) {
     if (!currentUser || currentUser.role !== 'admin') return;
@@ -261,10 +278,10 @@
   }
 
   function changeWifi() {
-    const newSsid = document.getElementById('new-ssid').value;
-    const newPass = document.getElementById('new-pass').value;
+    const newSsid = document.getElementById('new-ssid').value.trim();
+    const newPass = document.getElementById('new-pass').value.trim();
     if (!newSsid) return alert('Vui lòng nhập tên Wi-Fi mới!');
-    document.getElementById('wifi-msg').innerText = '⏳ Đang thử kết nối Wi-Fi mới...';
+    document.getElementById('wifi-msg').innerText = '⏳ Đang gửi cấu hình Wi-Fi mới...';
     sendCmd({ newSsid, newPass });
   }
 
@@ -288,14 +305,15 @@
     document.getElementById('st-door2').innerText = mapSt[d.door2] || 'ĐANG ĐÓNG';
     document.getElementById('st-door2').style.color = d.door2 === 2 ? '#10b981' : '#ef4444';
 
-    document.getElementById('st-dist').innerText = d.distance;
-    document.getElementById('st-temp').innerText = d.temp;
-    document.getElementById('st-light').innerText = d.light;
+    document.getElementById('st-dist').innerText = d.distance ?? 0;
+    document.getElementById('st-temp').innerText = d.temp ?? 0;
+    document.getElementById('st-light').innerText = d.light ?? 0;
     document.getElementById('st-led').innerText = d.led ? 'ĐANG BẬT' : 'TẮT';
+    document.getElementById('st-led').style.color = d.led ? '#10b981' : '#0f172a';
     document.getElementById('cur-wifi').innerText = d.ssid || '--';
 
     const mb = document.getElementById('mode-badge');
-    mb.innerText = d.mode;
+    mb.innerText = d.mode || 'AUTO';
     mb.style.background = d.mode === 'AUTO' ? '#10b981' : '#f59e0b';
 
     if (!cfgInit && d.config) {
