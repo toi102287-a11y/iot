@@ -3,141 +3,353 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hệ Thống Giám Sát & Điều Khiển IoT</title>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <title>Quản Trị Hệ Thống 2 Cửa Tự Động & Môi Trường IoT</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; padding: 20px; margin: 0; }
-    .container { max-width: 520px; width: 100%; }
-    h2 { text-align: center; color: #38bdf8; margin-bottom: 24px; }
-    h3 { color: #38bdf8; margin-top: 28px; margin-bottom: 12px; font-size: 18px; display: flex; justify-content: space-between; align-items: center; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-    .card { background: #1e293b; border-radius: 14px; padding: 20px; text-align: center; }
-    .label { font-size: 14px; color: #94a3b8; margin-bottom: 8px; }
-    .value { font-size: 32px; font-weight: bold; color: #22d3ee; }
-    .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; transition: 0.2s; }
-    .btn-off { background: #334155; color: #cbd5e1; }
-    .btn-on { background: #22c55e; color: #052e16; box-shadow: 0 0 15px rgba(34,197,94,0.4); }
-    .btn-refresh { background: #0284c7; color: white; border: none; padding: 6px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
-    .status { text-align: center; font-size: 13px; color: #94a3b8; margin-top: 12px; }
-    .stats-box { background: #1e293b; border-radius: 14px; padding: 16px; margin-bottom: 14px; font-size: 14px; line-height: 1.7; }
-    table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; font-size: 13px; }
-    th, td { padding: 10px; text-align: center; border-bottom: 1px solid #334155; }
-    th { background: #0f172a; color: #38bdf8; }
+    body { font-family: 'Segoe UI', sans-serif; background: #f1f5f9; margin: 0; padding: 20px; color: #0f172a; }
+    .container { max-width: 1150px; margin: auto; }
+    .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 18px; }
+    .header { background: #1e3a8a; color: white; padding: 18px 24px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
+    .btn { padding: 10px 16px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-green { background: #10b981; color: white; }
+    .btn-red { background: #ef4444; color: white; }
+    .btn-blue { background: #2563eb; color: white; }
+    .badge { padding: 5px 12px; border-radius: 20px; font-size: 13px; font-weight: bold; }
+    .online { background: #dcfce7; color: #166534; }
+    .offline { background: #fee2e2; color: #991b1b; }
+    .form-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .form-row input { padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; width: 120px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+    th, td { padding: 9px; border-bottom: 1px solid #e2e8f0; text-align: center; }
+    th { background: #f8fafc; }
+    #login-box { max-width: 380px; margin: 80px auto; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <h2>Giám Sát & Điều Khiển IoT</h2>
 
-    <div class="grid">
-      <div class="card">
-        <div class="label">Nhiệt độ</div>
-        <div class="value" id="temp-val">0.0 °C</div>
+<!-- R10: MÀN HÌNH ĐĂNG NHẬP -->
+<div id="login-box" class="card">
+  <h2 style="text-align:center; margin-top:0;">Đăng Nhập Hệ Thống</h2>
+  <p style="font-size:13px; color:#64748b; text-align:center;">Admin: <b>admin / 123456</b> | Chỉ xem: <b>viewer / 123456</b></p>
+  <input id="u-name" placeholder="Tên đăng nhập" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+  <input id="u-pass" type="password" placeholder="Mật khẩu" style="width:100%; padding:10px; margin-bottom:15px; box-sizing:border-box;">
+  <button class="btn btn-blue" style="width:100%;" onclick="doLogin()">ĐĂNG NHẬP</button>
+  <p id="login-err" style="color:red; font-size:13px; text-align:center;"></p>
+</div>
+
+<!-- DASHBOARD CHÍNH -->
+<div id="app-box" class="container" style="display:none;">
+  <div class="header">
+    <div>
+      <h2 style="margin:0;">HỆ THỐNG 2 CỬA TỰ ĐỘNG & GIÁM SÁT MÔI TRƯỜNG</h2>
+      <small id="user-info"></small>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <span id="dev-status" class="badge offline">● OFFLINE</span>
+      <span id="mode-badge" class="badge" style="background:#f59e0b; color:white;">AUTO</span>
+      <button class="btn" style="background:#475569; color:white;" onclick="logout()">Thoát</button>
+    </div>
+  </div>
+
+  <!-- GIÁM SÁT THỜI GIAN THỰC: 2 CỬA + MÔI TRƯỜNG + LED (R2) -->
+  <div class="grid" style="margin-bottom:18px;">
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">CỬA 1 (Nút K1)</small>
+      <div id="st-door1" style="font-size:21px; font-weight:bold; margin-top:6px;">ĐANG ĐÓNG</div>
+    </div>
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">CỬA 2 (Nút K2)</small>
+      <div id="st-door2" style="font-size:21px; font-weight:bold; margin-top:6px;">ĐANG ĐÓNG</div>
+    </div>
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">KHOẢNG CÁCH (Lọc 5s)</small>
+      <div style="font-size:21px; font-weight:bold; margin-top:6px;"><span id="st-dist">--</span> cm</div>
+    </div>
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">NHIỆT ĐỘ MÔI TRƯỜNG</small>
+      <div style="font-size:21px; font-weight:bold; margin-top:6px; color:#ea580c;"><span id="st-temp">--</span> °C</div>
+    </div>
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">ÁNH SÁNG MÔI TRƯỜNG</small>
+      <div style="font-size:21px; font-weight:bold; margin-top:6px; color:#ca8a04;"><span id="st-light">--</span> %</div>
+    </div>
+    <div class="card" style="margin:0;">
+      <small style="color:#64748b;">ĐÈN BÁO LED (ACK R4)</small>
+      <div id="st-led" style="font-size:21px; font-weight:bold; margin-top:6px;">TẮT</div>
+    </div>
+  </div>
+
+  <!-- ĐIỀU KHIỂN 2 CỬA, LED & CẤU HÌNH AUTO -->
+  <div class="grid" style="grid-template-columns: 1fr 1fr;">
+    <div class="card">
+      <h3 style="margin-top:0;">Điều khiển trực tiếp (Manual & LED)</h3>
+      <div style="margin-bottom:12px;">
+        <b>Cửa 1:</b>
+        <button class="btn btn-green admin-only" onclick="sendCmd({mode:'MANUAL', door1:1})">Mở Cửa 1</button>
+        <button class="btn btn-red admin-only" onclick="sendCmd({mode:'MANUAL', door1:0})">Đóng Cửa 1</button>
       </div>
-      <div class="card">
-        <div class="label">Ánh sáng</div>
-        <div class="value" id="light-val">0 %</div>
+      <div style="margin-bottom:12px;">
+        <b>Cửa 2:</b>
+        <button class="btn btn-green admin-only" onclick="sendCmd({mode:'MANUAL', door2:1})">Mở Cửa 2</button>
+        <button class="btn btn-red admin-only" onclick="sendCmd({mode:'MANUAL', door2:0})">Đóng Cửa 2</button>
+      </div>
+      <div style="margin-bottom:12px;">
+        <b>Chế độ:</b>
+        <button class="btn btn-blue admin-only" onclick="sendCmd({mode:'AUTO'})">Bật AUTO</button>
+        <button class="btn admin-only" style="background:#64748b; color:white;" onclick="sendCmd({mode:'MANUAL'})">Chế độ MANUAL</button>
+      </div>
+      <hr>
+      <div>
+        <b>Đèn LED (R4 - Timeout 5s):</b>
+        <button class="btn btn-green admin-only" onclick="controlLed(1)">Bật LED</button>
+        <button class="btn btn-red admin-only" onclick="controlLed(0)">Tắt LED</button>
+        <p id="led-feedback" style="font-size:13px; font-weight:bold; margin:8px 0 0;"></p>
       </div>
     </div>
 
-    <div class="grid">
-      <div class="card">
-        <div class="label">Thiết bị 1</div>
-        <button id="btn1" class="btn btn-off" onclick="toggleDevice('switch1')">ĐANG TẮT</button>
+    <div class="card">
+      <h3 style="margin-top:0;">Cấu hình AUTO & Đổi Wi-Fi (R7)</h3>
+      <div class="form-row"><label>Giờ bắt đầu / kết thúc:</label>
+        <div><input type="number" id="c-start" style="width:48px;" value="6"> - <input type="number" id="c-end" style="width:48px;" value="23"></div>
       </div>
-      <div class="card">
-        <div class="label">Thiết bị 2</div>
-        <button id="btn2" class="btn btn-off" onclick="toggleDevice('switch2')">ĐANG TẮT</button>
+      <div class="form-row"><label>Thời gian chờ đóng (giây):</label><input type="number" id="c-hold" value="5"></div>
+      <div class="form-row"><label>Tốc độ đóng/mở (1-10):</label><input type="number" id="c-speed" value="5"></div>
+      <div class="form-row"><label>Ngưỡng phát hiện (cm):</label><input type="number" id="c-dist" value="40"></div>
+      <button class="btn btn-blue admin-only" style="width:100%;" onclick="saveAutoConfig()">Lưu thông số Auto</button>
+      <hr>
+      <div style="font-size:13px; margin-bottom:6px;">Wi-Fi hiện tại: <b id="cur-wifi">--</b></div>
+      <div style="display:flex; gap:6px;">
+        <input id="new-ssid" placeholder="SSID mới" style="flex:1; padding:6px;">
+        <input id="new-pass" type="password" placeholder="Mật khẩu" style="flex:1; padding:6px;">
+        <button class="btn btn-green admin-only" onclick="changeWifi()">Đổi Wi-Fi</button>
+      </div>
+      <p id="wifi-msg" style="font-size:13px; margin:6px 0 0;"></p>
+    </div>
+  </div>
+
+  <!-- THỐNG KÊ MIN / MAX / AVG THEO KHOẢNG THỜI GIAN & BIỂU ĐỒ (R5, R6) -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <h3 style="margin:0;">Thống kê Cửa & Môi trường theo thời gian (R5, R6)</h3>
+      <div>
+        Từ: <input type="datetime-local" id="f-from">
+        Đến: <input type="datetime-local" id="f-to">
+        <button class="btn btn-blue" onclick="loadStats()">Lọc dữ liệu</button>
       </div>
     </div>
 
-    <div class="status" id="conn-status">● Đang kết nối máy chủ...</div>
+    <div class="grid" style="margin-top:15px;">
+      <div style="background:#f8fafc; padding:12px; border-radius:8px;">
+        <small>Tổng lượt đóng/mở</small>
+        <div style="font-size:19px; font-weight:bold;" id="s-trips">0</div>
+      </div>
+      <div style="background:#f8fafc; padding:12px; border-radius:8px;">
+        <small>Thời gian mở (Min/Max/TB)</small>
+        <div style="font-size:17px; font-weight:bold;" id="s-dur">0 / 0 / 0 s</div>
+      </div>
+      <div style="background:#f8fafc; padding:12px; border-radius:8px;">
+        <small>Nhiệt độ (Min/Max/TB)</small>
+        <div style="font-size:17px; font-weight:bold; color:#ea580c;" id="s-temp">0 / 0 / 0 °C</div>
+      </div>
+      <div style="background:#f8fafc; padding:12px; border-radius:8px;">
+        <small>Ánh sáng (Min/Max/TB)</small>
+        <div style="font-size:17px; font-weight:bold; color:#ca8a04;" id="s-light">0 / 0 / 0 %</div>
+      </div>
+    </div>
 
-    <h3>
-      <span>Báo Cáo Thống Kê (Database)</span>
-      <button class="btn-refresh" onclick="loadReport()">Làm mới</button>
-    </h3>
-    <div class="stats-box" id="summary-box">Đang tải dữ liệu thống kê...</div>
+    <canvas id="doorChart" height="90" style="margin-top:18px;"></canvas>
 
     <table>
       <thead>
         <tr>
+          <th>Mã thiết bị</th>
           <th>Thời gian</th>
-          <th>Nhiệt độ (°C)</th>
-          <th>Ánh sáng (%)</th>
+          <th>Cửa</th>
+          <th>Sự kiện</th>
+          <th>Chế độ</th>
+          <th>Thời gian mở</th>
+          <th>Nhiệt độ</th>
+          <th>Ánh sáng</th>
+          <th>Khoảng cách</th>
         </tr>
       </thead>
-      <tbody id="log-table"></tbody>
+      <tbody id="log-body"></tbody>
     </table>
   </div>
+</div>
 
-  <script>
-    const BACKEND_URL = "https://iot-7xg0.onrender.com";
-    const socket = io(BACKEND_URL);
-    let deviceState = { switch1: "OFF", switch2: "OFF" };
+<script>
+  const socket = io();
+  let currentUser = null;
+  let ledTimeoutTimer = null;
+  let activeReqId = null;
+  let cfgInit = false;
+  let chartObj = null;
 
-    socket.on('connect', () => {
-      document.getElementById('conn-status').innerText = "● Đã kết nối WebSocket thời gian thực";
-      document.getElementById('conn-status').style.color = "#22c55e";
+  async function doLogin() {
+    const username = document.getElementById('u-name').value;
+    const password = document.getElementById('u-pass').value;
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
     });
+    const data = await res.json();
+    if (!data.ok) {
+      document.getElementById('login-err').innerText = data.message;
+      return;
+    }
+    currentUser = data;
+    document.getElementById('login-box').style.display = 'none';
+    document.getElementById('app-box').style.display = 'block';
+    document.getElementById('user-info').innerText = `Xin chào: ${data.name}`;
 
-    socket.on('disconnect', () => {
-      document.getElementById('conn-status').innerText = "● Mất kết nối máy chủ";
-      document.getElementById('conn-status').style.color = "#ef4444";
-    });
+    if (data.role !== 'admin') {
+      document.querySelectorAll('.admin-only').forEach(el => el.disabled = true);
+    }
+    loadStats();
+  }
 
-    socket.on('sensor_data', (data) => {
-      document.getElementById('temp-val').innerText = Number(data.temp).toFixed(1) + " °C";
-      document.getElementById('light-val').innerText = data.light + " %";
-      deviceState.switch1 = data.switch1;
-      deviceState.switch2 = data.switch2;
-      updateBtn('btn1', data.switch1);
-      updateBtn('btn2', data.switch2);
-    });
+  function logout() { location.reload(); }
 
-    function updateBtn(id, state) {
-      const btn = document.getElementById(id);
-      if (state === "ON") {
-        btn.className = "btn btn-on";
-        btn.innerText = "ĐANG BẬT";
-      } else {
-        btn.className = "btn btn-off";
-        btn.innerText = "ĐANG TẮT";
+  function sendCmd(payload) {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    socket.emit('cmd', { role: currentUser.role, payload });
+  }
+
+  function controlLed(state) {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    activeReqId = 'REQ_' + Date.now();
+    const fb = document.getElementById('led-feedback');
+    fb.style.color = '#d97706';
+    fb.innerText = '⏳ Đang gửi lệnh xuống ESP32 & chờ phản hồi (5s)...';
+
+    clearTimeout(ledTimeoutTimer);
+    ledTimeoutTimer = setTimeout(() => {
+      if (activeReqId) {
+        fb.style.color = '#dc2626';
+        fb.innerText = '❌ LỖI: Quá 5 giây thiết bị không phản hồi lệnh LED!';
+        activeReqId = null;
       }
+    }, 5000);
+
+    sendCmd({ led: state, reqId: activeReqId });
+  }
+
+  socket.on('led_ack', (data) => {
+    if (data.reqId === activeReqId) {
+      clearTimeout(ledTimeoutTimer);
+      activeReqId = null;
+      const fb = document.getElementById('led-feedback');
+      fb.style.color = '#16a34a';
+      fb.innerText = `✅ Thành công! Thiết bị đã xác nhận LED đang ${data.led ? 'BẬT' : 'TẮT'}.`;
     }
+  });
 
-    function toggleDevice(device) {
-      const nextState = deviceState[device] === "ON" ? "OFF" : "ON";
-      socket.emit('control_device', { device, state: nextState });
+  function saveAutoConfig() {
+    sendCmd({
+      startHour: parseInt(document.getElementById('c-start').value),
+      endHour: parseInt(document.getElementById('c-end').value),
+      holdTime: parseInt(document.getElementById('c-hold').value),
+      speed: parseInt(document.getElementById('c-speed').value),
+      dist: parseInt(document.getElementById('c-dist').value)
+    });
+    alert('Đã gửi cấu hình Auto xuống ESP32!');
+  }
+
+  function changeWifi() {
+    const newSsid = document.getElementById('new-ssid').value;
+    const newPass = document.getElementById('new-pass').value;
+    if (!newSsid) return alert('Vui lòng nhập tên Wi-Fi mới!');
+    document.getElementById('wifi-msg').innerText = '⏳ Đang thử kết nối Wi-Fi mới...';
+    sendCmd({ newSsid, newPass });
+  }
+
+  socket.on('wifi_res', (data) => {
+    const el = document.getElementById('wifi-msg');
+    el.style.color = data.ok ? 'green' : 'red';
+    el.innerText = data.msg;
+  });
+
+  socket.on('device_status', ({ online }) => {
+    const el = document.getElementById('dev-status');
+    el.className = 'badge ' + (online ? 'online' : 'offline');
+    el.innerText = online ? '● ONLINE' : '● OFFLINE';
+  });
+
+  socket.on('telemetry', (d) => {
+    const mapSt = ['ĐANG ĐÓNG', 'ĐANG MỞ...', 'ĐANG MỞ', 'ĐANG ĐÓNG...'];
+    document.getElementById('st-door1').innerText = mapSt[d.door1] || 'ĐANG ĐÓNG';
+    document.getElementById('st-door1').style.color = d.door1 === 2 ? '#10b981' : '#ef4444';
+
+    document.getElementById('st-door2').innerText = mapSt[d.door2] || 'ĐANG ĐÓNG';
+    document.getElementById('st-door2').style.color = d.door2 === 2 ? '#10b981' : '#ef4444';
+
+    document.getElementById('st-dist').innerText = d.distance;
+    document.getElementById('st-temp').innerText = d.temp;
+    document.getElementById('st-light').innerText = d.light;
+    document.getElementById('st-led').innerText = d.led ? 'ĐANG BẬT' : 'TẮT';
+    document.getElementById('cur-wifi').innerText = d.ssid || '--';
+
+    const mb = document.getElementById('mode-badge');
+    mb.innerText = d.mode;
+    mb.style.background = d.mode === 'AUTO' ? '#10b981' : '#f59e0b';
+
+    if (!cfgInit && d.config) {
+      document.getElementById('c-start').value = d.config.startHour;
+      document.getElementById('c-end').value = d.config.endHour;
+      document.getElementById('c-hold').value = d.config.holdTime;
+      document.getElementById('c-speed').value = d.config.speed;
+      document.getElementById('c-dist').value = d.config.dist;
+      cfgInit = true;
     }
+  });
 
-    async function loadReport() {
-      try {
-        const res = await fetch(`${BACKEND_URL}/api/report`);
-        const data = await res.json();
-        const s = data.summary;
+  socket.on('new_log', () => loadStats());
 
-        document.getElementById('summary-box').innerHTML = `
-          • Tổng số mẫu đã lưu: <b>${s.total || 0}</b> bản ghi<br>
-          • Nhiệt độ TB: <b>${s.avgTemp || 0}°C</b> (Thấp nhất: ${s.minTemp || 0}°C | Cao nhất: ${s.maxTemp || 0}°C)<br>
-          • Ánh sáng trung bình: <b>${s.avgLight || 0}%</b>
-        `;
+  async function loadStats() {
+    const from = document.getElementById('f-from').value;
+    const to = document.getElementById('f-to').value;
+    const res = await fetch(`/api/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const { summary, logs } = await res.json();
 
-        const tbody = document.getElementById('log-table');
-        tbody.innerHTML = data.logs.map(row => `
-          <tr>
-            <td>${row.created_at}</td>
-            <td>${Number(row.temp).toFixed(1)}</td>
-            <td>${row.light}</td>
-          </tr>
-        `).join('');
-      } catch (e) {
-        document.getElementById('summary-box').innerText = "Chưa tải được dữ liệu báo cáo.";
+    document.getElementById('s-trips').innerText = summary.totalTrips + ' lượt';
+    document.getElementById('s-dur').innerText = `${summary.minDur}s / ${summary.maxDur}s / ${summary.avgDur}s`;
+    document.getElementById('s-temp').innerText = `${summary.minTemp} / ${summary.maxTemp} / ${summary.avgTemp} °C`;
+    document.getElementById('s-light').innerText = `${summary.minLight} / ${summary.maxLight} / ${summary.avgLight} %`;
+
+    document.getElementById('log-body').innerHTML = logs.map(r => `
+      <tr>
+        <td><b>${r.device_id}</b></td>
+        <td>${r.timestamp}</td>
+        <td>Cửa ${r.door}</td>
+        <td>${r.action === 'OPENED' ? 'MỞ CỬA' : 'ĐÓNG CỬA'}</td>
+        <td>${r.mode}</td>
+        <td>${r.action === 'CLOSED' ? r.duration_sec + 's' : '-'}</td>
+        <td>${r.temp} °C</td>
+        <td>${r.light} %</td>
+        <td>${r.distance} cm</td>
+      </tr>
+    `).join('');
+
+    const revLogs = [...logs].reverse();
+    const ctx = document.getElementById('doorChart').getContext('2d');
+    if (chartObj) chartObj.destroy();
+    chartObj = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: revLogs.map(l => `${l.timestamp.slice(11)} (C${l.door})`),
+        datasets: [
+          { label: 'Nhiệt độ (°C)', data: revLogs.map(l => l.temp), borderColor: '#ea580c', tension: 0.3 },
+          { label: 'Ánh sáng (%)', data: revLogs.map(l => l.light), borderColor: '#eab308', tension: 0.3 },
+          { label: 'Thời gian mở cửa (s)', data: revLogs.map(l => l.duration_sec), borderColor: '#2563eb', tension: 0.3 }
+        ]
       }
-    }
-
-    loadReport();
-    setInterval(loadReport, 10000); // Tự cập nhật bảng thống kê mỗi 10 giây
-  </script>
+    });
+  }
+</script>
 </body>
 </html>
