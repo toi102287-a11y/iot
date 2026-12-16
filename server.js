@@ -7,7 +7,9 @@ const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  cors: { origin: '*' }
+});
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
@@ -27,7 +29,7 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true, username, role: user.role, name: user.name });
 });
 
-// R5: Database lưu trạng thái đóng/mở kèm thông số môi trường & mã thiết bị
+// R5: Database SQLite lưu lịch sử đóng/mở & cấu hình
 const db = new sqlite3.Database('./doors_env_r1_r10.db');
 db.serialize(() => {
   db.run(`CREATE TABLE IF NOT EXISTS door_logs (
@@ -55,10 +57,14 @@ db.serialize(() => {
   db.run(`INSERT OR IGNORE INTO door_config (id) VALUES (1)`);
 });
 
-// R10: Kết nối EMQX Cloud Broker (khớp 100% với ESP32)
-const mqttClient = mqtt.connect('mqtts://s9fa0f53.ala.asia-southeast1.emqxsl.com:8883', {
-  username: 'door_admin',
-  password: 'Door@123456',
+// R10: Kết nối EMQX Cloud Broker (Khớp 100% với ESP32)
+const MQTT_BROKER = process.env.MQTT_BROKER || 'mqtts://s9fa0f53.ala.asia-southeast1.emqxsl.com:8883';
+const MQTT_USER   = process.env.MQTT_USER   || 'door_admin';
+const MQTT_PASS   = process.env.MQTT_PASS   || 'Door@123456';
+
+const mqttClient = mqtt.connect(MQTT_BROKER, {
+  username: MQTT_USER,
+  password: MQTT_PASS,
   rejectUnauthorized: false,
   reconnectPeriod: 3000
 });
@@ -70,13 +76,13 @@ let doorOpenStartMs = { 1: 0, 2: 0 };
 let latestState = {
   device_id: 'DOOR_SYSTEM_01',
   mode: 'AUTO',
-  door1: 0, // 0: ĐANG ĐÓNG, 2: ĐANG MỞ (khớp mapSt trong index.html)
+  door1: 0, // 0: ĐANG ĐÓNG, 2: ĐANG MỞ
   door2: 0,
   led: 0,
   distance: 0,
   temp: 0,
   light: 0,
-  ssid: '',
+  ssid: '---',
   config: { startHour: 6, endHour: 23, holdTime: 5, speed: 5, dist: 40 }
 };
 
@@ -96,7 +102,7 @@ mqttClient.on('error', (err) => {
   console.error('[MQTT] Loi ket noi:', err.message);
 });
 
-// Ghi log tự động vào SQLite mỗi khi cửa đóng hoặc mở
+// Tự động ghi log OPENED / CLOSED vào SQLite khi trạng thái cửa thay đổi
 function recordDoorChange(doorNum, isOpen, state) {
   const now = Date.now();
   if (isOpen) {
@@ -121,6 +127,7 @@ function recordDoorChange(doorNum, isOpen, state) {
 
 mqttClient.on('message', (topic, message) => {
   const raw = message.toString();
+
   if (topic === 'iot_kma/doors/status') {
     deviceOnline = (raw === 'online');
     io.emit('device_status', { online: deviceOnline });
@@ -134,7 +141,7 @@ mqttClient.on('message', (topic, message) => {
       const prevDoor1 = (latestState.door1 === 2);
       const prevDoor2 = (latestState.door2 === 2);
 
-      // Quy đổi trạng thái cửa từ ESP32 (true/false hoặc 0..3) sang chuẩn index.html (0 = ĐÓNG, 2 = MỞ)
+      // Quy đổi trạng thái cửa từ ESP32 (boolean hoặc 0..3) sang chuẩn 0 (ĐÓNG) / 2 (MỞ)
       const nextDoor1Val = (typeof data.door1 === 'boolean')
         ? (data.door1 ? 2 : 0)
         : (data.door1 === 1 ? 2 : (data.door1 || 0));
@@ -143,7 +150,7 @@ mqttClient.on('message', (topic, message) => {
         ? (data.door2 ? 2 : 0)
         : (data.door2 === 1 ? 2 : (data.door2 || 0));
 
-      // Quy đổi ánh sáng analog 0-4095 sang % (0-100)
+      // Quy đổi giá trị ánh sáng analog 0-4095 sang % (0-100%)
       let lightPercent = data.light ?? 0;
       if (lightPercent > 100) {
         lightPercent = Math.round((lightPercent / 4095) * 100);
@@ -190,6 +197,7 @@ mqttClient.on('message', (topic, message) => {
   } catch (e) {}
 });
 
+// Tự động chuyển Offline nếu mất gói tin quá 8 giây
 setInterval(() => {
   if (deviceOnline && Date.now() - lastSeenMs > 8000) {
     deviceOnline = false;
@@ -197,7 +205,7 @@ setInterval(() => {
   }
 }, 3000);
 
-// R6: Thống kê Min / Max / Avg theo khoảng thời gian
+// R6: API Thống kê Min / Max / Avg & Lịch sử
 app.get('/api/stats', (req, res) => {
   const { from, to } = req.query;
   let logWhere = `WHERE 1=1`;
@@ -229,7 +237,7 @@ app.get('/api/stats', (req, res) => {
   });
 });
 
-// Nhận lệnh từ index.html và chuyển chuẩn xuống ESP32
+// Giao tiếp Socket.IO với trình duyệt
 io.on('connection', (socket) => {
   socket.emit('telemetry', latestState);
   socket.emit('device_status', { online: deviceOnline });
@@ -237,14 +245,14 @@ io.on('connection', (socket) => {
   socket.on('cmd', ({ role, payload }) => {
     if (role !== 'admin') return;
 
-    // 1. Chuyển chế độ AUTO / MANUAL (cập nhật ngay huy hiệu trên Web + gửi xuống ESP32)
+    // 1. Chuyển chế độ AUTO / MANUAL
     if (payload.mode !== undefined) {
       latestState.mode = payload.mode;
       io.emit('telemetry', latestState);
       mqttClient.publish('smartdoor/config', JSON.stringify({ auto: payload.mode === 'AUTO' }));
     }
 
-    // 2. Điều khiển Cửa 1, Cửa 2, Đèn LED
+    // 2. Điều khiển Cửa 1, Cửa 2, LED
     const ctrl = {};
     if (payload.door1 !== undefined) ctrl.door1 = Boolean(payload.door1);
     if (payload.door2 !== undefined) ctrl.door2 = Boolean(payload.door2);
@@ -253,7 +261,7 @@ io.on('connection', (socket) => {
     if (Object.keys(ctrl).length > 0) {
       mqttClient.publish('smartdoor/control', JSON.stringify(ctrl));
 
-      // Trả ACK kèm đúng reqId để index.html tắt bộ đếm 5s và báo thành công
+      // Phản hồi ACK kèm reqId cho giao diện LED
       if (payload.led !== undefined && payload.reqId) {
         setTimeout(() => {
           io.emit('led_ack', { reqId: payload.reqId, led: payload.led ? 1 : 0 });
@@ -261,7 +269,7 @@ io.on('connection', (socket) => {
       }
     }
 
-    // 3. Lưu cấu hình Auto xuống SQLite & ESP32
+    // 3. Lưu cấu hình Auto
     if (payload.startHour !== undefined) {
       db.run(
         `UPDATE door_config SET startHour=?, endHour=?, holdTime=?, speed=?, dist=? WHERE id=1`,
@@ -278,10 +286,9 @@ io.on('connection', (socket) => {
       }, 400);
     }
 
-    // Giữ publish sang topic cũ để tương thích ngược
     mqttClient.publish('iot_kma/doors/cmd', JSON.stringify(payload));
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Server chay tai cong ${PORT}`));s
+server.listen(PORT, () => console.log(`[SERVER] Dang chay tai cong ${PORT}`));
