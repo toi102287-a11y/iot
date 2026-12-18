@@ -74,8 +74,8 @@
       <div style="font-size:21px; font-weight:bold; margin-top:6px; color:#ea580c;"><span id="st-temp">--</span> °C</div>
     </div>
     <div class="card" style="margin:0;">
-      <small style="color:#64748b;">ÁNH SÁNG MÔI TRƯỜNG</small>
-      <div style="font-size:21px; font-weight:bold; margin-top:6px; color:#ca8a04;"><span id="st-light">--</span> %</div>
+      <small style="color:#64748b;">ĐỘ ẨM MÔI TRƯỜNG</small>
+      <div style="font-size:21px; font-weight:bold; margin-top:6px; color:#0284c7;"><span id="st-light">--</span> %</div>
     </div>
     <div class="card" style="margin:0;">
       <small style="color:#64748b;">ĐÈN BÁO LED (ACK R4)</small>
@@ -156,8 +156,8 @@
         <div style="font-size:17px; font-weight:bold; color:#ea580c;" id="s-temp">0 / 0 / 0 °C</div>
       </div>
       <div style="background:#f8fafc; padding:12px; border-radius:8px;">
-        <small>Ánh sáng (Min/Max/TB)</small>
-        <div style="font-size:17px; font-weight:bold; color:#ca8a04;" id="s-light">0 / 0 / 0 %</div>
+        <small>Độ ẩm (Min/Max/TB)</small>
+        <div style="font-size:17px; font-weight:bold; color:#0284c7;" id="s-light">0 / 0 / 0 %</div>
       </div>
     </div>
 
@@ -173,7 +173,7 @@
           <th>Chế độ</th>
           <th>Thời gian mở</th>
           <th>Nhiệt độ</th>
-          <th>Ánh sáng</th>
+          <th>Độ ẩm</th>
           <th>Khoảng cách</th>
         </tr>
       </thead>
@@ -362,7 +362,7 @@
         labels: revLogs.map(l => `${l.timestamp.slice(11)} (C${l.door})`),
         datasets: [
           { label: 'Nhiệt độ (°C)', data: revLogs.map(l => l.temp), borderColor: '#ea580c', tension: 0.3 },
-          { label: 'Ánh sáng (%)', data: revLogs.map(l => l.light), borderColor: '#eab308', tension: 0.3 },
+          { label: 'Độ ẩm (%)', data: revLogs.map(l => l.light), borderColor: '#0284c7', tension: 0.3 },
           { label: 'Thời gian mở cửa (s)', data: revLogs.map(l => l.duration_sec), borderColor: '#2563eb', tension: 0.3 }
         ]
       }
