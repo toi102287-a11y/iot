@@ -1,0 +1,5 @@
+node_modules/
+secrets.js
+*.db
+emqxsl-ca.crt
+.env
