@@ -76,12 +76,12 @@ let doorOpenStartMs = { 1: 0, 2: 0 };
 let latestState = {
   device_id: 'DOOR_SYSTEM_01',
   mode: 'AUTO',
-  door1: 0, // 0: ĐANG ĐÓNG, 2: ĐANG MỞ
+  door1: 0, // 0: ĐANG ĐÓNG, 1: ĐANG MỞ..., 2: ĐANG MỞ, 3: ĐANG ĐÓNG...
   door2: 0,
   led: 0,
   distance: 0,
   temp: 0,
-  light: 0,
+  light: 0, // Lưu giá trị Độ ẩm (%) từ DHT11 trên Arduino
   ssid: '---',
   config: { startHour: 6, endHour: 23, holdTime: 5, speed: 5, dist: 40 }
 };
@@ -141,20 +141,17 @@ mqttClient.on('message', (topic, message) => {
       const prevDoor1 = (latestState.door1 === 2);
       const prevDoor2 = (latestState.door2 === 2);
 
-      // Quy đổi trạng thái cửa từ ESP32 (boolean hoặc 0..3) sang chuẩn 0 (ĐÓNG) / 2 (MỞ)
+      // Giữ nguyên trạng thái 0: ĐÓNG, 1: ĐANG MỞ..., 2: MỞ, 3: ĐANG ĐÓNG... từ Arduino
       const nextDoor1Val = (typeof data.door1 === 'boolean')
         ? (data.door1 ? 2 : 0)
-        : (data.door1 === 1 ? 2 : (data.door1 || 0));
+        : (data.door1 ?? 0);
 
       const nextDoor2Val = (typeof data.door2 === 'boolean')
         ? (data.door2 ? 2 : 0)
-        : (data.door2 === 1 ? 2 : (data.door2 || 0));
+        : (data.door2 ?? 0);
 
-      // Quy đổi giá trị ánh sáng analog 0-4095 sang % (0-100%)
-      let lightPercent = data.light ?? 0;
-      if (lightPercent > 100) {
-        lightPercent = Math.round((lightPercent / 4095) * 100);
-      }
+      // Lấy đúng Độ ẩm (%) từ Arduino (không chia cho 4095 nữa)
+      const humiPercent = data.humi ?? data.light ?? 0;
 
       latestState = {
         ...latestState,
@@ -164,7 +161,7 @@ mqttClient.on('message', (topic, message) => {
         door1: nextDoor1Val,
         door2: nextDoor2Val,
         led: data.led ? 1 : 0,
-        light: lightPercent,
+        light: humiPercent,
         config: {
           ...latestState.config,
           ...(data.config || {})
