@@ -29,7 +29,7 @@ app.post('/api/login', (req, res) => {
   res.json({ ok: true, username, role: user.role, name: user.name });
 });
 
-// R5: Database SQLite lưu lịch sử đóng/mở & cấu hình
+// R5: Database SQLite
 const db = new sqlite3.Database('./doors_env_r1_r10.db');
 db.serialize(() => {
   db.run(`CREATE TABLE IF NOT EXISTS door_logs (
@@ -57,7 +57,7 @@ db.serialize(() => {
   db.run(`INSERT OR IGNORE INTO door_config (id) VALUES (1)`);
 });
 
-// R10: Kết nối EMQX Cloud Broker (Khớp 100% với ESP32)
+// R10: Kết nối EMQX Cloud Broker
 const MQTT_BROKER = process.env.MQTT_BROKER || 'mqtts://s9fa0f53.ala.asia-southeast1.emqxsl.com:8883';
 const MQTT_USER   = process.env.MQTT_USER   || 'door_admin';
 const MQTT_PASS   = process.env.MQTT_PASS   || 'Door@123456';
@@ -71,17 +71,18 @@ const mqttClient = mqtt.connect(MQTT_BROKER, {
 
 let deviceOnline = false;
 let lastSeenMs = 0;
+let lastEnvLogMs = 0;
 let doorOpenStartMs = { 1: 0, 2: 0 };
 
 let latestState = {
   device_id: 'DOOR_SYSTEM_01',
   mode: 'AUTO',
-  door1: 0, // 0: ĐANG ĐÓNG, 1: ĐANG MỞ..., 2: ĐANG MỞ, 3: ĐANG ĐÓNG...
+  door1: 0,
   door2: 0,
   led: 0,
   distance: 0,
   temp: 0,
-  light: 0, // Lưu giá trị Độ ẩm (%) từ DHT11 trên Arduino
+  light: 0,
   ssid: '---',
   config: { startHour: 6, endHour: 23, holdTime: 5, speed: 5, dist: 40 }
 };
@@ -102,7 +103,6 @@ mqttClient.on('error', (err) => {
   console.error('[MQTT] Loi ket noi:', err.message);
 });
 
-// Tự động ghi log OPENED / CLOSED vào SQLite khi trạng thái cửa thay đổi
 function recordDoorChange(doorNum, isOpen, state) {
   const now = Date.now();
   if (isOpen) {
@@ -141,7 +141,6 @@ mqttClient.on('message', (topic, message) => {
       const prevDoor1 = (latestState.door1 === 2);
       const prevDoor2 = (latestState.door2 === 2);
 
-      // Giữ nguyên trạng thái 0: ĐÓNG, 1: ĐANG MỞ..., 2: MỞ, 3: ĐANG ĐÓNG... từ Arduino
       const nextDoor1Val = (typeof data.door1 === 'boolean')
         ? (data.door1 ? 2 : 0)
         : (data.door1 ?? 0);
@@ -150,7 +149,6 @@ mqttClient.on('message', (topic, message) => {
         ? (data.door2 ? 2 : 0)
         : (data.door2 ?? 0);
 
-      // Lấy đúng Độ ẩm (%) từ Arduino (không chia cho 4095 nữa)
       const humiPercent = data.humi ?? data.light ?? 0;
 
       latestState = {
@@ -176,6 +174,16 @@ mqttClient.on('message', (topic, message) => {
         if (prevDoor2 !== nextDoor2) recordDoorChange(2, nextDoor2, latestState);
       }
 
+      // Tự động ghi log nhiệt độ & độ ẩm định kỳ mỗi 30 giây để biểu đồ luôn có dữ liệu
+      if (Date.now() - lastEnvLogMs >= 30000 && latestState.temp > 0) {
+        lastEnvLogMs = Date.now();
+        db.run(
+          `INSERT INTO door_logs (device_id, door, action, mode, distance, temp, light, duration_sec) VALUES (?, 0, 'ENV_LOG', ?, ?, ?, ?, 0)`,
+          [latestState.device_id, latestState.mode, latestState.distance, latestState.temp, latestState.light],
+          () => io.emit('new_log')
+        );
+      }
+
       deviceOnline = true;
       lastSeenMs = Date.now();
       io.emit('telemetry', latestState);
@@ -194,7 +202,6 @@ mqttClient.on('message', (topic, message) => {
   } catch (e) {}
 });
 
-// Tự động chuyển Offline nếu mất gói tin quá 8 giây
 setInterval(() => {
   if (deviceOnline && Date.now() - lastSeenMs > 8000) {
     deviceOnline = false;
@@ -202,7 +209,6 @@ setInterval(() => {
   }
 }, 3000);
 
-// R6: API Thống kê Min / Max / Avg & Lịch sử
 app.get('/api/stats', (req, res) => {
   const { from, to } = req.query;
   let logWhere = `WHERE 1=1`;
@@ -234,7 +240,6 @@ app.get('/api/stats', (req, res) => {
   });
 });
 
-// Giao tiếp Socket.IO với trình duyệt
 io.on('connection', (socket) => {
   socket.emit('telemetry', latestState);
   socket.emit('device_status', { online: deviceOnline });
@@ -242,14 +247,12 @@ io.on('connection', (socket) => {
   socket.on('cmd', ({ role, payload }) => {
     if (role !== 'admin') return;
 
-    // 1. Chuyển chế độ AUTO / MANUAL
     if (payload.mode !== undefined) {
       latestState.mode = payload.mode;
       io.emit('telemetry', latestState);
       mqttClient.publish('smartdoor/config', JSON.stringify({ auto: payload.mode === 'AUTO' }));
     }
 
-    // 2. Điều khiển Cửa 1, Cửa 2, LED
     const ctrl = {};
     if (payload.door1 !== undefined) ctrl.door1 = Boolean(payload.door1);
     if (payload.door2 !== undefined) ctrl.door2 = Boolean(payload.door2);
@@ -257,8 +260,6 @@ io.on('connection', (socket) => {
 
     if (Object.keys(ctrl).length > 0) {
       mqttClient.publish('smartdoor/control', JSON.stringify(ctrl));
-
-      // Phản hồi ACK kèm reqId cho giao diện LED
       if (payload.led !== undefined && payload.reqId) {
         setTimeout(() => {
           io.emit('led_ack', { reqId: payload.reqId, led: payload.led ? 1 : 0 });
@@ -266,7 +267,6 @@ io.on('connection', (socket) => {
       }
     }
 
-    // 3. Lưu cấu hình Auto
     if (payload.startHour !== undefined) {
       db.run(
         `UPDATE door_config SET startHour=?, endHour=?, holdTime=?, speed=?, dist=? WHERE id=1`,
@@ -275,7 +275,6 @@ io.on('connection', (socket) => {
       mqttClient.publish('smartdoor/config', JSON.stringify(payload));
     }
 
-    // 4. Đổi Wi-Fi từ xa (R7)
     if (payload.newSsid) {
       mqttClient.publish('smartdoor/wifi', JSON.stringify({ ssid: payload.newSsid, pass: payload.newPass || '' }));
       setTimeout(() => {
@@ -289,3 +288,6 @@ io.on('connection', (socket) => {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`[SERVER] Dang chay tai cong ${PORT}`));
+```[cite: 2]
+
+Bạn copy xong thì nhắn **"tiếp"** nếu cần mình gửi riêng **File 3: `sketch_oct23b.ino` (ESP32)** nhé!
