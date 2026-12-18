@@ -34,9 +34,8 @@
 <!-- R10: MÀN HÌNH ĐĂNG NHẬP -->
 <div id="login-box" class="card">
   <h2 style="text-align:center; margin-top:0;">Đăng Nhập Hệ Thống</h2>
-  <p style="font-size:13px; color:#64748b; text-align:center;">Admin: <b>admin / 123456</b> | Chỉ xem: <b>viewer / 123456</b></p>
-  <input id="u-name" placeholder="Tên đăng nhập" value="admin" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
-  <input id="u-pass" type="password" placeholder="Mật khẩu" value="123456" style="width:100%; padding:10px; margin-bottom:15px; box-sizing:border-box;">
+  <input id="u-name" placeholder="Tên đăng nhập" autocomplete="username" style="width:100%; padding:10px; margin-bottom:10px; box-sizing:border-box;">
+  <input id="u-pass" type="password" placeholder="Mật khẩu" autocomplete="current-password" style="width:100%; padding:10px; margin-bottom:15px; box-sizing:border-box;" onkeydown="if(event.key==='Enter')doLogin()">
   <button class="btn btn-blue" style="width:100%;" onclick="doLogin()">ĐĂNG NHẬP</button>
   <p id="login-err" style="color:red; font-size:13px; text-align:center;"></p>
 </div>
@@ -183,12 +182,18 @@
 </div>
 
 <script>
-  const socket = io();
+  // Socket chỉ kết nối sau khi đăng nhập, kèm token để server biết là ai (R10)
+  const socket = io({ autoConnect: false });
   let currentUser = null;
   let ledTimeoutTimer = null;
+  let wifiTimeoutTimer = null;
   let activeReqId = null;
   let cfgInit = false;
   let chartObj = null;
+
+  // Dữ liệu từ thiết bị/server luôn được escape trước khi đưa vào innerHTML
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const authHeader = () => ({ Authorization: 'Bearer ' + (currentUser ? currentUser.token : '') });
 
   // Khôi phục phiên đăng nhập nếu tải lại trang (F5)
   window.addEventListener('DOMContentLoaded', () => {
@@ -204,15 +209,17 @@
     document.getElementById('app-box').style.display = 'block';
     document.getElementById('user-info').innerText = `Xin chào: ${data.name}`;
 
-    if (data.role !== 'admin') {
-      document.querySelectorAll('.admin-only').forEach(el => el.disabled = true);
-    }
+    // Chỉ để giao diện gọn: server mới là nơi kiểm tra quyền thật
+    document.querySelectorAll('.admin-only').forEach(el => el.disabled = data.role !== 'admin');
+
+    socket.auth = { token: data.token };
+    socket.connect();
     loadStats();
   }
 
   async function doLogin() {
     const username = document.getElementById('u-name').value.trim();
-    const password = document.getElementById('u-pass').value.trim();
+    const password = document.getElementById('u-pass').value;
     const res = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -223,19 +230,32 @@
       document.getElementById('login-err').innerText = data.message;
       return;
     }
+    document.getElementById('u-pass').value = '';
     sessionStorage.setItem('smartdoor_user', JSON.stringify(data));
     applyUserSession(data);
   }
 
-  function logout() {
+  function logout(message) {
+    if (currentUser) fetch('/api/logout', { method: 'POST', headers: authHeader() }).catch(() => {});
     sessionStorage.removeItem('smartdoor_user');
-    location.reload();
+    socket.disconnect();
+    currentUser = null;
+    document.getElementById('app-box').style.display = 'none';
+    document.getElementById('login-box').style.display = 'block';
+    document.getElementById('login-err').innerText = typeof message === 'string' ? message : '';
   }
+
+  // Phiên hết hạn hoặc server khởi động lại: token cũ không còn, quay về đăng nhập
+  socket.on('connect_error', (err) => {
+    if (err.message === 'unauthorized') logout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+  });
 
   function sendCmd(payload) {
     if (!currentUser || currentUser.role !== 'admin') return;
-    socket.emit('cmd', { role: currentUser.role, payload });
+    socket.emit('cmd', { payload });       // không gửi role: server tự biết từ token
   }
+
+  socket.on('cmd_error', (d) => alert(d.msg));
 
   function controlLed(state) {
     if (!currentUser || currentUser.role !== 'admin') return;
@@ -256,6 +276,7 @@
     sendCmd({ led: state, reqId: activeReqId });
   }
 
+  // led_ack giờ do server gửi khi telemetry THẬT từ thiết bị khớp lệnh (R4)
   socket.on('led_ack', (data) => {
     if (data.reqId === activeReqId) {
       clearTimeout(ledTimeoutTimer);
@@ -274,18 +295,29 @@
       speed: parseInt(document.getElementById('c-speed').value),
       dist: parseInt(document.getElementById('c-dist').value)
     });
-    alert('Đã gửi cấu hình Auto xuống ESP32!');
+    alert('Đã gửi cấu hình Auto xuống thiết bị!');
   }
 
   function changeWifi() {
     const newSsid = document.getElementById('new-ssid').value.trim();
-    const newPass = document.getElementById('new-pass').value.trim();
+    const newPass = document.getElementById('new-pass').value;
     if (!newSsid) return alert('Vui lòng nhập tên Wi-Fi mới!');
-    document.getElementById('wifi-msg').innerText = '⏳ Đang gửi cấu hình Wi-Fi mới...';
+    const el = document.getElementById('wifi-msg');
+    el.style.color = '#d97706';
+    el.innerText = '⏳ Đã gửi. ESP32 đang thử mạng mới (tối đa 90 giây)...';
     sendCmd({ newSsid, newPass });
+    document.getElementById('new-pass').value = '';
+
+    clearTimeout(wifiTimeoutTimer);
+    wifiTimeoutTimer = setTimeout(() => {
+      el.style.color = 'red';
+      el.innerText = '❌ Quá 90 giây không có kết quả từ ESP32.';
+    }, 90000);
   }
 
+  // Kết quả đổi WiFi do chính ESP32 báo về (R7)
   socket.on('wifi_res', (data) => {
+    clearTimeout(wifiTimeoutTimer);
     const el = document.getElementById('wifi-msg');
     el.style.color = data.ok ? 'green' : 'red';
     el.innerText = data.msg;
@@ -299,22 +331,27 @@
 
   socket.on('telemetry', (d) => {
     const mapSt = ['ĐANG ĐÓNG', 'ĐANG MỞ...', 'ĐANG MỞ', 'ĐANG ĐÓNG...'];
+    const colorSt = ['#ef4444', '#f59e0b', '#10b981', '#f59e0b'];
+    const err = d.err || 0;      // bit0: DHT11, bit1: siêu âm 1, bit2: siêu âm 2
+
     document.getElementById('st-door1').innerText = mapSt[d.door1] || 'ĐANG ĐÓNG';
-    document.getElementById('st-door1').style.color = d.door1 === 2 ? '#10b981' : '#ef4444';
+    document.getElementById('st-door1').style.color = colorSt[d.door1] || '#ef4444';
 
     document.getElementById('st-door2').innerText = mapSt[d.door2] || 'ĐANG ĐÓNG';
-    document.getElementById('st-door2').style.color = d.door2 === 2 ? '#10b981' : '#ef4444';
+    document.getElementById('st-door2').style.color = colorSt[d.door2] || '#ef4444';
 
-    document.getElementById('st-dist').innerText = d.distance ?? 0;
-    document.getElementById('st-temp').innerText = d.temp ?? 0;
-    document.getElementById('st-light').innerText = d.light ?? 0;
+    // R1: cảm biến lỗi thì báo lỗi, không hiện số cũ như số thật
+    document.getElementById('st-dist').innerText = (err & 2) ? 'Lỗi cảm biến' : (d.distance ?? 0);
+    document.getElementById('st-temp').innerText = (err & 1) ? 'Lỗi DHT11' : (d.temp ?? 0);
+    document.getElementById('st-light').innerText = (err & 1) ? 'Lỗi DHT11' : (d.light ?? 0);
     document.getElementById('st-led').innerText = d.led ? 'ĐANG BẬT' : 'TẮT';
     document.getElementById('st-led').style.color = d.led ? '#10b981' : '#0f172a';
     document.getElementById('cur-wifi').innerText = d.ssid || '--';
 
     const mb = document.getElementById('mode-badge');
-    mb.innerText = d.mode || 'AUTO';
-    mb.style.background = d.mode === 'AUTO' ? '#10b981' : '#f59e0b';
+    const outOfHours = d.mode === 'AUTO' && d.autoActive === 0;
+    mb.innerText = (d.mode || 'AUTO') + (outOfHours ? ' (ngoài giờ)' : '') + (d.i2c === false ? ' · lỗi I2C' : '');
+    mb.style.background = d.i2c === false ? '#ef4444' : (d.mode === 'AUTO' && !outOfHours ? '#10b981' : '#f59e0b');
 
     if (!cfgInit && d.config) {
       document.getElementById('c-start').value = d.config.startHour;
@@ -328,10 +365,14 @@
 
   socket.on('new_log', () => loadStats());
 
+  const ACT = { OPENED: 'MỞ CỬA', CLOSED: 'ĐÓNG CỬA', ENV_LOG: 'Đo môi trường' };
+
   async function loadStats() {
+    if (!currentUser) return;
     const from = document.getElementById('f-from').value;
     const to = document.getElementById('f-to').value;
-    const res = await fetch(`/api/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const res = await fetch(`/api/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { headers: authHeader() });
+    if (res.status === 401) return logout('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
     const { summary, logs } = await res.json();
 
     document.getElementById('s-trips').innerText = summary.totalTrips + ' lượt';
@@ -341,29 +382,30 @@
 
     document.getElementById('log-body').innerHTML = logs.map(r => `
       <tr>
-        <td><b>${r.device_id}</b></td>
-        <td>${r.timestamp}</td>
-        <td>Cửa ${r.door}</td>
-        <td>${r.action === 'OPENED' ? 'MỞ CỬA' : 'ĐÓNG CỬA'}</td>
-        <td>${r.mode}</td>
-        <td>${r.action === 'CLOSED' ? r.duration_sec + 's' : '-'}</td>
-        <td>${r.temp} °C</td>
-        <td>${r.light} %</td>
-        <td>${r.distance} cm</td>
+        <td><b>${esc(r.device_id)}</b></td>
+        <td>${esc(r.timestamp)}</td>
+        <td>${r.door ? 'Cửa ' + esc(r.door) : '-'}</td>
+        <td>${esc(ACT[r.action] || r.action)}</td>
+        <td>${esc(r.mode)}</td>
+        <td>${r.action === 'CLOSED' ? esc(r.duration_sec) + 's' : '-'}</td>
+        <td>${esc(r.temp)} °C</td>
+        <td>${esc(r.light)} %</td>
+        <td>${esc(r.distance)} cm</td>
       </tr>
     `).join('');
 
+    if (typeof Chart === 'undefined') return;      // mất mạng, chưa tải được Chart.js
     const revLogs = [...logs].reverse();
     const ctx = document.getElementById('doorChart').getContext('2d');
     if (chartObj) chartObj.destroy();
     chartObj = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: revLogs.map(l => `${l.timestamp.slice(11)} (C${l.door})`),
+        labels: revLogs.map(l => `${String(l.timestamp).slice(11)}${l.door ? ' (C' + l.door + ')' : ''}`),
         datasets: [
           { label: 'Nhiệt độ (°C)', data: revLogs.map(l => l.temp), borderColor: '#ea580c', tension: 0.3 },
           { label: 'Độ ẩm (%)', data: revLogs.map(l => l.light), borderColor: '#0284c7', tension: 0.3 },
-          { label: 'Thời gian mở cửa (s)', data: revLogs.map(l => l.duration_sec), borderColor: '#2563eb', tension: 0.3 }
+          { label: 'Thời gian mở cửa (s)', data: revLogs.map(l => l.action === 'CLOSED' ? l.duration_sec : null), borderColor: '#2563eb', tension: 0.3, spanGaps: true }
         ]
       }
     });
