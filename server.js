@@ -21,7 +21,19 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ================= R10: TÀI KHOẢN, PHIÊN ĐĂNG NHẬP =================
+// Lấy từ secrets.js (chạy trên máy), hoặc từ biến môi trường (chạy trên Render, Railway...)
 const USERS = SECRETS.USERS || {};
+if (!SECRETS.USERS) {
+  if (process.env.ADMIN_PASS) {
+    USERS[process.env.ADMIN_USER || 'admin'] = { password: process.env.ADMIN_PASS, role: 'admin', name: 'Quản trị viên (Full quyền)' };
+  }
+  if (process.env.VIEWER_PASS) {
+    USERS[process.env.VIEWER_USER || 'viewer'] = { password: process.env.VIEWER_PASS, role: 'viewer', name: 'Người giám sát (Chỉ xem)' };
+  }
+}
+if (Object.keys(USERS).length === 0) {
+  console.warn('[CONFIG] Chua co tai khoan web nao! Tao secrets.js hoac dat bien moi truong ADMIN_PASS, VIEWER_PASS');
+}
 const sessions = new Map();                 // token -> { username, role, name, exp }
 const SESSION_MS = 12 * 60 * 60 * 1000;     // phiên sống 12 giờ
 
